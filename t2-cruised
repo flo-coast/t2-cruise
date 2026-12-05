@@ -85,7 +85,9 @@ def find_smc():
     for d in glob.glob("/sys/bus/acpi/drivers/applesmc/APP0001:*") + glob.glob("/sys/devices/platform/applesmc*"):
         if os.path.exists(f"{d}/key_at_index"):
             return d
-    sys.exit("applesmc with the key_at_index interface not found (is the applesmc module loaded?)")
+    if os.path.exists(DEV_SMC):     # linux-t2 7.3+: applesmc replaced by the macsmc drivers
+        return DEV_SMC
+    sys.exit("no SMC key access found (neither applesmc's key_at_index nor macsmc's /dev/smc)")
 
 def find_gpu():
     """the AMD dGPU with a power cap, or None"""
@@ -98,6 +100,49 @@ def find_gpu():
     return None
 
 # ---------- SMC ----------
+DEV_SMC = "/dev/smc"
+def _iowr(nr, size):
+    return (3 << 30) | (size << 16) | (ord("S") << 8) | nr
+IOCTL_SMC_READ, IOCTL_SMC_GET_KEY_INFO = _iowr(1, 40), _iowr(4, 12)   # include/uapi/linux/macsmc.h
+
+class DevSMC:
+    """macsmc's /dev/smc (ioctls by key name). Returns the same raw bytes as applesmc's key_at_index_data."""
+    def __init__(self, keys):
+        os.makedirs(RUN_DIR, exist_ok=True)
+        self.lockf = open(LOCK_FILE, "a")
+        self.fd = os.open(DEV_SMC, os.O_RDWR)
+        self.size = {}
+        for k in keys:
+            try:
+                b = bytearray(struct.pack("=I I B B 2x", self._key(k), 0, 0, 0))
+                fcntl.ioctl(self.fd, IOCTL_SMC_GET_KEY_INFO, b, True)
+                self.size[k] = struct.unpack("=I I B B 2x", b)[2]
+            except OSError:
+                pass
+        missing = set(keys) - set(self.size)
+        if missing:
+            sys.exit(f"SMC keys {sorted(missing)} not found: this SMC doesn't seem to send P-state "
+                     f"limit requests, t2-cruise can't help here")
+
+    @staticmethod
+    def _key(k):
+        return int.from_bytes(k.encode("latin-1"), "big")
+
+    def __enter__(self):
+        fcntl.flock(self.lockf, fcntl.LOCK_EX)
+
+    def __exit__(self, *a):
+        fcntl.flock(self.lockf, fcntl.LOCK_UN)
+
+    def read(self, keys):
+        out = {}
+        with self:
+            for k in keys:
+                b = bytearray(struct.pack("=I I 32s", self._key(k), self.size[k], b""))
+                fcntl.ioctl(self.fd, IOCTL_SMC_READ, b, True)
+                out[k] = bytes(b[8:8 + self.size[k]])
+        return out
+
 class SMC:
     def __init__(self, path, keys):
         self.path = path
@@ -239,7 +284,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="only print what would be set, change nothing")
     args = ap.parse_args()
     if os.geteuid() != 0:
-        sys.exit("needs root (reading SMC keys by index and writing the limits)")
+        sys.exit("needs root (reading SMC keys and writing the limits)")
     load_conf()
 
     model = rd("/sys/class/dmi/id/product_name", "unknown")
@@ -250,7 +295,8 @@ def main():
         sys.exit("intel_pstate not active (no max_perf_pct), can't cap the CPU")
 
     keys = ["MSLC", "MSLG", "PZ0T", "PZ0F", "PZ0E"]
-    smc = SMC(find_smc(), keys)
+    path = find_smc()
+    smc = DevSMC(keys) if path == DEV_SMC else SMC(path, keys)
     c = Cruise(find_gpu(), args.dry_run)
 
     def stop(*_):

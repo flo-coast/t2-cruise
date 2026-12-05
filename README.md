@@ -19,7 +19,7 @@ two draw more than the budget, the SMC sends **P-state limit steps** for the CPU
 these steps, so the power drops a little and settles just under the budget.
 
 The steps live in the SMC's power limit record, which macOS reads. The SMC also mirrors them in the debug
-keys `MSLC` (CPU) and `MSLG` (GPU), which can be read through the standard `applesmc` driver. t2-cruise uses
+keys `MSLC` (CPU) and `MSLG` (GPU), which can be read through the SMC driver of the t2linux kernel. t2-cruise uses
 these keys.
 
 Linux doesn't apply these steps. The power stays above the budget, the SMC's throttle level climbs to 100,
@@ -49,7 +49,9 @@ not the budget.
 ## Requirements
 - A T2 MacBook running Linux with the [t2linux](https://t2linux.org) kernel patches.
   Tested on the **MacBookPro16,1** (16", 2019, i9-9880H, Radeon Pro 5500M). Other models are untested, see below.
-- `applesmc` loaded (the t2linux kernel has it), `intel_pstate` active, Python 3
+- SMC key access, which the t2linux kernel has. Up to 7.2 that's `applesmc`, from linux-t2 7.3 on it's the new
+  `macsmc` drivers with `/dev/smc`. t2-cruise finds either one by itself.
+- `intel_pstate` active, Python 3
 - Optional, an unlocked Radeon power cap ([gpu/](gpu/)). Without it only the CPU follows the SMC.
 
 ## Install

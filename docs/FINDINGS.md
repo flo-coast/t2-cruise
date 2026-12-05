@@ -84,6 +84,10 @@ run at ~30-35 FPS. That is the hardware limit and not a brake.
   without `amdgpu.ppfeaturemask` (`gpu/pptable-powercap.py`).
 - Reading the SMC by index is shared state (`key_at_index` + `key_at_index_data`). Tools that read the SMC
   at the same time have to lock (`/run/t2-cruise/smc.lock`), otherwise they read each other's keys.
+- linux-t2 7.3 dropped `applesmc` for the `macsmc` drivers (ported from Asahi). Keys are read by name through
+  ioctls on `/dev/smc` (`include/uapi/linux/macsmc.h`), so there's no shared index any more. t2-cruise still
+  takes the lock so older tools stay safe. The hwmon device `macsmc_hwmon` shows the PZ0x zone values but not
+  `MSLC`/`MSLG`, and the kernel only queues the SMC's PLIMIT_CHANGED event without acting on it.
 
 ## What t2-zone-power adds
 Byte from the KaiT2en project pointed out that `MSLC` and `MSLG` are debug mirrors. The actual interface is
